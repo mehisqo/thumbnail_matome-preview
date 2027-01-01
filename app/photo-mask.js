@@ -97,7 +97,7 @@ const TilePhotoMask=(()=>{
 		if (!context) throw new Error('ぼかし範囲を描画できませんでした。');
 		return {canvas,context};
 	}
-	function* paint(context,photo,width,height,cell) {
+	function* paint(context,photo,width,height,cell,viewport) {
 		const settings=photo.redaction;
 		if (!settings?.enabled || !settings.regions.length) return;
 		const transform=projection(photo,width,height,cell);
@@ -106,10 +106,15 @@ const TilePhotoMask=(()=>{
 			left:Math.min(box.left,entry.left),top:Math.min(box.top,entry.top),
 			right:Math.max(box.right,entry.right),bottom:Math.max(box.bottom,entry.bottom)
 		}));
-		const left=Math.max(cell.x,Math.floor(union.left));
-		const right=Math.min(cell.x+cell.w,Math.ceil(union.right));
-		const top=Math.max(cell.y,Math.floor(union.top));
-		const bottom=Math.min(cell.y+cell.h,Math.ceil(union.bottom));
+		const edge=viewport?{
+			left:Math.max(viewport.x,Math.ceil(cell.x)),top:Math.max(viewport.y,Math.ceil(cell.y)),
+			right:Math.min(viewport.x+viewport.w,Math.floor(cell.x+cell.w)),
+			bottom:Math.min(viewport.y+viewport.h,Math.floor(cell.y+cell.h))
+		}:{left:cell.x,top:cell.y,right:cell.x+cell.w,bottom:cell.y+cell.h};
+		const left=Math.max(edge.left,Math.floor(union.left));
+		const right=Math.min(edge.right,Math.ceil(union.right));
+		const top=Math.max(edge.top,Math.floor(union.top));
+		const bottom=Math.min(edge.bottom,Math.ceil(union.bottom));
 		if (left>=right || top>=bottom) return;
 		if (settings.effect==='fill') {
 			context.save();
@@ -122,20 +127,20 @@ const TilePhotoMask=(()=>{
 
 		// Reuse short strips and retain the original overlap before modifying
 		// the destination. Blur samples never cross into a neighboring photo.
-		const radius=Math.max(.5,Math.min(cell.w,cell.h)*(.001+settings.strength*.0002));
+		const radius=Math.min(viewport?128:Infinity,Math.max(.5,Math.min(cell.w,cell.h)*(.001+settings.strength*.0002)));
 		const pad=Math.ceil(radius*3);
-		const readLeft=Math.max(cell.x,left-pad), readRight=Math.min(cell.x+cell.w,right+pad);
+		const readLeft=Math.max(edge.left,left-pad), readRight=Math.min(edge.right,right+pad);
 		const readWidth=readRight-readLeft, writeWidth=right-left;
 		const rows=Math.min(256,bottom-top);
 		const padLeft=readLeft-left+pad, padRight=right+pad-readRight;
 		const source=buffer(readWidth+padLeft+padRight,rows+pad*2);
-		const carry=buffer(readWidth,Math.min(cell.h,pad));
+		const carry=buffer(readWidth,Math.min(edge.bottom-edge.top,pad));
 		const mask=buffer(writeWidth,rows);
 		try {
 			source.context.imageSmoothingEnabled=false;
 			for (let y=top;y<bottom;y+=rows) {
 				const end=Math.min(bottom,y+rows), count=end-y;
-				const readTop=Math.max(cell.y,y-pad), readBottom=Math.min(cell.y+cell.h,end+pad);
+				const readTop=Math.max(edge.top,y-pad), readBottom=Math.min(edge.bottom,end+pad);
 				const readHeight=readBottom-readTop, padTop=readTop-y+pad, padBottom=end+pad-readBottom;
 				const before=y-readTop, writeTop=before+padTop;
 				source.context.clearRect(0,0,source.canvas.width,source.canvas.height);
@@ -145,7 +150,7 @@ const TilePhotoMask=(()=>{
 					if (before) source.context.drawImage(carry.canvas,0,0,readWidth,before,padLeft,padTop,readWidth,before);
 					source.context.drawImage(context.canvas,readLeft,y,readWidth,readBottom-y,padLeft,writeTop,readWidth,readBottom-y);
 				}
-				const nextTop=Math.max(cell.y,end-pad), overlap=end-nextTop;
+				const nextTop=Math.max(edge.top,end-pad), overlap=end-nextTop;
 				carry.context.clearRect(0,0,readWidth,carry.canvas.height);
 				carry.context.drawImage(source.canvas,padLeft,nextTop-readTop+padTop,readWidth,overlap,0,0,readWidth,overlap);
 				const shapes=entries.filter(entry=>entry.top<end && entry.bottom>y);

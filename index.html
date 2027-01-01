@@ -40,7 +40,7 @@
 			<label class="profile-switch" title="空き時間に別の色設定のプレビューを準備"><input id="preload-colors" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span>色違いを先読み</label>
 		</div>
 		<div id="export-actions" role="group" aria-label="画像の保存">
-			<button id="export" class="primary" type="button" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z"/><path d="M7 3v5h10V3M7 21v-8h10v8"/></svg>画像を保存</button>
+			<button id="export" class="primary" type="button" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z"/><path d="M7 3v5h10V3M7 21v-8h10v8"/></svg>合成を保存</button>
 			<button id="export-menu" class="primary" type="button" aria-label="保存方法" aria-expanded="false" aria-controls="export-choices" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 			<div id="export-choices" hidden><button id="export-individual" type="button">1枚ずつ保存</button></div>
 		</div>
@@ -77,9 +77,11 @@
 			</section>
 		</aside>
 		<div class="workspace">
+			<div id="preview-tabs" role="group" aria-label="プレビューの切り替え"><button id="composite-tab" class="small" type="button" aria-pressed="true">合成</button><div id="photo-preview-tabs"></div></div>
 			<div class="workspace-toolbar" role="group" aria-label="プレビューの操作">
-				<div class="preview-arrangement-tools"><div class="edit-history-controls" role="group" aria-label="編集履歴"><button id="undo-edit" class="small" type="button" aria-label="取り消し" aria-keyshortcuts="Control+Z" title="取り消し (Ctrl+Z)" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg></button><button id="redo-edit" class="small" type="button" aria-label="やり直し" aria-keyshortcuts="Control+Y Control+Shift+Z" title="やり直し (Ctrl+Y)" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" /></svg></button></div><div class="preview-sort-controls" role="group" aria-label="プレビューの並べ替え"><label class="sort-label" for="preview-sort">配置順</label><select id="preview-sort"><option value="name">名前順</option><option value="modified">更新日時順</option><option value="captured">撮影日時順</option><option value="import">取り込み順</option></select><button id="preview-direction" class="small state-icon" value="asc" aria-label="並び順：昇順" title="現在は昇順。クリックで降順"><svg class="ui-icon default-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19h18" /><path d="M15 12H3" /><path d="M9 5H3" /></svg><svg class="ui-icon alternate-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12H3" /><path d="M3 5h18" /><path d="M9 19H3" /></svg></button><button id="sort-preview" class="small" disabled>並べ替え</button></div></div>
-				<div class="view-controls" role="group" aria-label="プレビューの表示"><button id="view-fit" class="small" aria-pressed="true" disabled>全体表示</button><button id="view-actual" class="small" disabled>100%</button><button id="view-less" class="small" aria-label="プレビューを縮小" title="プレビューを縮小" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" x2="16.65" y1="21" y2="16.65" /><line x1="8" x2="14" y1="11" y2="11" /></svg></button><span class="zoom-value-field"><input id="view-zoom" type="number" min="0.1" max="400" step="0.1" value="100" aria-label="プレビューの表示倍率（パーセント）" disabled><span>%</span></span><button id="view-more" class="small" aria-label="プレビューを拡大" title="プレビューを拡大" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" x2="16.65" y1="21" y2="16.65" /><line x1="11" x2="11" y1="8" y2="14" /><line x1="8" x2="14" y1="11" y2="11" /></svg></button><button id="view-reorder" class="small" aria-label="並べ替えモード" title="並べ替えモード（写真をドラッグして差し込む）" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2" /><path d="M12 8v2" /><path d="M12 14v2" /><path d="M12 20v2" /><path d="M21 3h-3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3" /><path d="M3 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H3" /></svg></button><label class="checkbox-label"><input id="selection-checks" type="checkbox">選択チェック</label><span id="selection-count" role="status" hidden></span></div>
+				<div class="preview-arrangement-tools"><div class="edit-history-controls" role="group" aria-label="編集履歴"><button id="undo-edit" class="small" type="button" aria-label="取り消し" aria-keyshortcuts="Control+Z" title="取り消し (Ctrl+Z)" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg></button><button id="redo-edit" class="small" type="button" aria-label="やり直し" aria-keyshortcuts="Control+Y Control+Shift+Z" title="やり直し (Ctrl+Y)" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" /></svg></button></div><div id="composite-sort-controls" class="preview-sort-controls" role="group" aria-label="プレビューの並べ替え"><label class="sort-label" for="preview-sort">配置順</label><select id="preview-sort"><option value="name">名前順</option><option value="modified">更新日時順</option><option value="captured">撮影日時順</option><option value="import">取り込み順</option></select><button id="preview-direction" class="small state-icon" value="asc" aria-label="並び順：昇順" title="現在は昇順。クリックで降順"><svg class="ui-icon default-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19h18" /><path d="M15 12H3" /><path d="M9 5H3" /></svg><svg class="ui-icon alternate-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12H3" /><path d="M3 5h18" /><path d="M9 19H3" /></svg></button><button id="sort-preview" class="small" disabled>並べ替え</button></div></div>
+				<div id="composite-view-controls" class="view-controls" role="group" aria-label="プレビューの表示"><button id="view-fit" class="small" aria-pressed="true" disabled>全体表示</button><button id="view-actual" class="small" disabled>100%</button><button id="view-less" class="small" aria-label="プレビューを縮小" title="プレビューを縮小" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" x2="16.65" y1="21" y2="16.65" /><line x1="8" x2="14" y1="11" y2="11" /></svg></button><span class="zoom-value-field"><input id="view-zoom" type="number" min="0.1" max="400" step="0.1" value="100" aria-label="プレビューの表示倍率（パーセント）" disabled><span>%</span></span><button id="view-more" class="small" aria-label="プレビューを拡大" title="プレビューを拡大" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" x2="16.65" y1="21" y2="16.65" /><line x1="11" x2="11" y1="8" y2="14" /><line x1="8" x2="14" y1="11" y2="11" /></svg></button><button id="view-reorder" class="small" aria-label="並べ替えモード" title="並べ替えモード（写真をドラッグして差し込む）" aria-pressed="false" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2" /><path d="M12 8v2" /><path d="M12 14v2" /><path d="M12 20v2" /><path d="M21 3h-3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3" /><path d="M3 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H3" /></svg></button><label class="checkbox-label"><input id="selection-checks" type="checkbox">選択チェック</label><span id="selection-count" role="status" hidden></span></div>
+				<div id="inspector-toolbar" class="view-controls" role="group" aria-label="写真プレビューの表示" hidden><button id="inspector-fit" type="button" class="small" aria-pressed="true">全体表示</button><button id="inspector-actual" type="button" class="small" aria-pressed="false">原寸 100%</button><output id="inspector-scale" aria-label="表示倍率"></output><button id="inspector-original" type="button" class="small" aria-pressed="false">元写真</button></div>
 			</div>
 			<div id="canvas-area">
 				<div id="canvas-viewport" tabindex="0" aria-label="キャンバス表示領域">
@@ -95,7 +97,7 @@
 					</div>
 				</div>
 				<button id="reorder-handle" type="button" tabindex="-1" hidden title="ドラッグして並べ替え" aria-label="ドラッグして並べ替え"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
-				<button id="view-original" type="button" hidden title="原寸表示" aria-label="原寸表示" aria-haspopup="dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V6a2 2 0 0 1 2-2h1m10 0h1a2 2 0 0 1 2 2v1m0 10v1a2 2 0 0 1-2 2h-1M7 20H6a2 2 0 0 1-2-2v-1"/><circle cx="11.5" cy="11.5" r="3.5"/><path d="m14 14 2 2"/></svg></button>
+				<button id="view-original" type="button" hidden title="原寸表示" aria-label="原寸表示"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V6a2 2 0 0 1 2-2h1m10 0h1a2 2 0 0 1 2 2v1m0 10v1a2 2 0 0 1-2 2h-1M7 20H6a2 2 0 0 1-2-2v-1"/><circle cx="11.5" cy="11.5" r="3.5"/><path d="m14 14 2 2"/></svg></button>
 				<div id="mini-editor" hidden>
 					<div id="photo-tooltip" role="tooltip"></div>
 					<div class="mini-toolbar" role="toolbar" aria-label="写真の編集">
@@ -107,9 +109,15 @@
 						<span class="toolbar-divider"></span>
 						<button id="earlier" title="前へ移動" aria-label="前へ移動"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
 						<button id="later" title="後へ移動" aria-label="後へ移動"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
-						<button id="crop-mode" title="切り取り" aria-label="切り取り" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14M3 21 21 3"/></svg><span>完了</span></button>
+						<button id="crop-mode" title="切り取り" aria-label="切り取り" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14M3 21 21 3"/></svg></button>
 						<button id="remove" class="danger" title="配置から外す" aria-label="配置から外す"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
 					</div>
+				</div>
+				<div id="inspector-viewport" hidden>
+					<canvas id="inspector-image" width="0" height="0" tabindex="0" aria-label="写真プレビュー。ホイールで拡大・縮小、ドラッグまたは矢印キーで移動"></canvas>
+					<canvas id="inspector-mask-overlay" width="0" height="0" aria-hidden="true" hidden></canvas>
+					<span id="inspector-raw-label" hidden>加工前</span>
+					<p id="inspector-status" role="status" hidden></p>
 				</div>
 				<div id="operation-panel">
 					<div id="status"></div>
@@ -255,6 +263,7 @@
 						<input id="zoom" type="range" min="100" max="400" value="100">
 						<span class="slider-value"><input id="zoom-value" type="number" min="100" max="400" step="1" value="100" aria-label="写真の拡大率（%）"><span aria-hidden="true">%</span></span>
 					</div>
+					<p id="photo-upscale-warning" role="status"></p>
 					<button id="reset-photo" class="wide"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg>調整を戻す</button>
 					<section id="photo-mask-settings">
 						<h3>ぼかし範囲 <output id="mask-count" aria-live="polite"></output></h3>
@@ -289,20 +298,6 @@
 			</div>
 		</aside>
 	</main>
-	<dialog id="photo-inspector" aria-labelledby="inspector-name">
-		<div class="inspector-toolbar">
-			<strong id="inspector-name"></strong>
-			<button id="inspector-fit" type="button" class="small" aria-pressed="true">全体表示</button>
-			<button id="inspector-actual" type="button" class="small" aria-pressed="false">原寸 100%</button>
-			<output id="inspector-scale" aria-label="表示倍率"></output>
-			<div class="inspector-color" role="group" aria-label="原寸表示の色設定"><label class="profile-switch"><input id="inspector-profile" type="checkbox" role="switch" checked><span class="switch-track" aria-hidden="true"></span>色プロファイル</label><select id="inspector-conversion" aria-label="原寸表示の色変換"><option value="standard">標準変換(STD)</option><option value="detail">階調を優先(GRD)</option></select></div>
-			<button id="inspector-close" type="button" class="small" title="合成プレビューに戻る" aria-label="合成プレビューに戻る" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 6-12 12M6 6l12 12"/></svg></button>
-		</div>
-		<div id="inspector-viewport">
-			<canvas id="inspector-image" width="0" height="0" tabindex="0" aria-label="元写真。ホイールで拡大・縮小、ドラッグまたは矢印キーで移動"></canvas>
-			<p id="inspector-status" role="status" hidden></p>
-		</div>
-	</dialog>
 	<footer class="status-bar" aria-label="処理状況"><div class="status-messages"><span id="bar-status" role="status">準備完了</span><span id="preload-status" hidden></span></div><span id="bar-composition" hidden></span><button id="operation-time" type="button" hidden></button><span id="cache-usage" title="縮小画像キャッシュの概算です。表示中の画像や、元画像の展開に使うメモリは別です。">キャッシュ 0 / 64 MiB</span></footer>
 </body>
 </html>

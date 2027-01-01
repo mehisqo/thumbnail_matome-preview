@@ -22,7 +22,7 @@
 		const imageX=(left+x-before.left)/before.scale, imageY=(top+y-before.top)/before.scale;
 		return {left:clamp(after.left+imageX*after.scale-x,0,after.stageWidth-after.viewWidth),top:clamp(after.top+imageY*after.scale-y,0,after.stageHeight-after.viewHeight)};
 	}
-	function createViewport({viewport,stage,wrap,canvas,controls,onChange,onClick,onPhotoDragStart,onReorderModeChange}) {
+	function createViewport({viewport,stage,wrap,canvas,controls,onChange,onClick,onPhotoDragStart,onReorderModeChange,onGestureChange=()=>{}}) {
 		let width=0,height=0,geometry=null,scale=1,fitting=true,enabled=false;
 		let reorder=false,space=false,pan=null;
 		const center = () => ({x:viewport.clientWidth/2,y:viewport.clientHeight/2});
@@ -53,7 +53,7 @@
 			viewport.classList.toggle('reorder-mode',value);
 			onReorderModeChange(value);
 		}
-		function stopPan() {pan=null;cursor();}
+		function stopPan() {if (pan) {pan=null;cursor();onGestureChange();}}
 		controls.fit.addEventListener('click',fit);
 		controls.actual.addEventListener('click',()=>zoom(1));
 		controls.less.addEventListener('click',()=>zoom(stepScale(scale,-1)));
@@ -83,7 +83,7 @@
 			event.preventDefault();event.stopPropagation();
 			viewport.focus({preventScroll:true});
 			pan={id:event.pointerId,x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop,moved:forced};
-			viewport.setPointerCapture(event.pointerId);cursor();
+			viewport.setPointerCapture(event.pointerId);cursor();onGestureChange();
 		},true);
 		viewport.addEventListener('pointermove',event=>{
 			if (!pan || event.pointerId!==pan.id) return;
@@ -115,6 +115,7 @@
 		new ResizeObserver(()=>{if(width)apply(fitting?fitScale(width,height,viewport.clientWidth,viewport.clientHeight):scale);}).observe(viewport);
 		return {
 			setReorderMode,
+			get interacting(){return !!pan;},
 			layout(nextWidth,nextHeight) {
 				width=nextWidth;height=nextHeight;
 				if (!width || !height) {geometry=null;fitting=true;setReorderMode(false);space=false;stopPan();controls.value.value=100;return;}

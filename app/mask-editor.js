@@ -1,9 +1,10 @@
 'use strict';
 
 const TileMaskEditor=(()=>{
-	function create({$,canvas,getTarget,onBegin,onChange,onCommit,onUpdate,onClose}) {
+	function create({$,canvas,getTarget,onBegin,onChange,onCommit,onUpdate,onClose,onGestureChange}) {
 		const {clamp,distance,bounds,projection,project,contains,paintShape}=TilePhotoMask;
-		const overlay=$('mask-overlay'), context=overlay.getContext('2d');
+		const inspector=$('inspector-image');
+		const overlays=[$('mask-overlay'),$('inspector-mask-overlay')];
 		const tools=$('mask-tools'), edit=$('mask-edit'), done=$('mask-done');
 		const width=$('mask-brush-width'), strength=$('mask-strength');
 		const kinds=['rect','lasso','brush'], kindLabels={rect:'矩形',lasso:'投げ縄',brush:'ブラシ'};
@@ -16,9 +17,10 @@ const TileMaskEditor=(()=>{
 			onChange(photo);
 		}
 		function resetGesture() {
-			const id=gesture?.id;
+			const previous=gesture;
 			gesture=hover=null;
-			if (id!==undefined && canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id);
+			if (previous?.surface.hasPointerCapture?.(previous.id)) previous.surface.releasePointerCapture(previous.id);
+			if (previous) onGestureChange();
 		}
 		function close(refresh=true) {
 			if (!active) return;
@@ -29,23 +31,26 @@ const TileMaskEditor=(()=>{
 			onClose();
 		}
 		function clearOverlay() {
-			overlay.hidden=true;
-			if (overlay.width) overlay.width=0;
-			if (overlay.height) overlay.height=0;
+			for (const overlay of overlays) {
+				overlay.hidden=true;
+				if (overlay.width) overlay.width=0;
+				if (overlay.height) overlay.height=0;
+			}
 		}
 		function geometry(target) {
-			const {photo,asset,cell,preview}=target;
-			const view=canvas.getBoundingClientRect();
-			const sw=asset.thumb.width, sh=asset.thumb.height;
+			const {photo,asset,cell,preview,imageCell}=target;
+			const surface=imageCell?inspector:canvas, view=surface.getBoundingClientRect();
+			const {width:sw,height:sh}=imageCell?asset:asset.thumb;
 			const local={x:0,y:0,w:preview.w,h:preview.h};
-			const fitted=projection(photo,sw,sh,local);
-			const x=view.left+preview.x/canvas.width*view.width;
-			const y=view.top+preview.y/canvas.height*view.height;
-			const sx=canvas.width/view.width, sy=canvas.height/view.height;
-			return {target,cell,fitted,sx,sy,local,point:event=>({x:(event.clientX-x)*sx,y:(event.clientY-y)*sy})};
+			const fitted=projection(photo,sw,sh,imageCell ?? local);
+			const sx=(imageCell?preview.w:canvas.width)/view.width, sy=(imageCell?preview.h:canvas.height)/view.height;
+			const x=view.left+preview.x/sx, y=view.top+preview.y/sy;
+			const limit=imageCell?{x:Math.max(0,imageCell.x),y:Math.max(0,imageCell.y),right:Math.min(local.w,imageCell.x+imageCell.w),bottom:Math.min(local.h,imageCell.y+imageCell.h)}:
+				{x:0,y:0,right:local.w,bottom:local.h};
+			return {target,cell,fitted,sx,sy,local,limit,surface,point:event=>({x:(event.clientX-x)*sx,y:(event.clientY-y)*sy})};
 		}
-		function inPhoto(point,{local}) {
-			return point.x>=0 && point.y>=0 && point.x<local.w && point.y<local.h;
+		function inPhoto(point,{limit}) {
+			return point.x>=limit.x && point.y>=limit.y && point.x<limit.right && point.y<limit.bottom;
 		}
 		function projectRegions({target,fitted}) {return settings(target.photo).regions.map(region=>project(region,fitted));}
 		function pick(geo,point) {
@@ -59,12 +64,12 @@ const TileMaskEditor=(()=>{
 			}
 			return points;
 		}
-		function mark(points,diameter,color) {
-			paintShape(context,{points,diameter},color,true);
-		}
 		function drawOverlay(target=getTarget()) {
-			if (!active || !target || !target.preview.w || !target.preview.h || !context) {clearOverlay();return;}
-			const geo=geometry(target), {cell,local}=geo;
+			if (!active || !target?.preview.w || !target.preview.h) {clearOverlay();return;}
+			const overlay=overlays[target.imageCell?1:0], context=overlay.getContext('2d');
+			if (!context) {clearOverlay();return;}
+			const mark=(points,diameter,color)=>paintShape(context,{points,diameter},color,true);
+			const geo=geometry(target), {cell,local,limit}=geo;
 			const {layout}=target;
 			Object.assign(overlay.style,{left:cell.x/layout.width*100+'%',top:cell.y/layout.height*100+'%',
 				width:cell.w/layout.width*100+'%',height:cell.h/layout.height*100+'%'});
@@ -72,6 +77,7 @@ const TileMaskEditor=(()=>{
 			if (overlay.height!==local.h) overlay.height=local.h;
 			overlay.hidden=false;
 			context.clearRect(0,0,local.w,local.h);
+			context.save();context.beginPath();context.rect(limit.x,limit.y,limit.right-limit.x,limit.bottom-limit.y);context.clip();
 			const hovered=tool==='delete' && hover?pick(geo,hover):-1;
 			projectRegions(geo).forEach(({points,diameter},index)=>{
 				mark(points,diameter,index===hovered?'#b82547d0':'#346ec678');
@@ -83,6 +89,7 @@ const TileMaskEditor=(()=>{
 				context.lineWidth=2;context.strokeStyle='#24364e';context.stroke();
 				context.lineWidth=1;context.strokeStyle='white';context.stroke();
 			}
+			context.restore();
 		}
 		function remove(photo,index,refocus=false) {
 			const regions=settings(photo).regions.filter((_,i)=>i!==index);
@@ -95,7 +102,7 @@ const TileMaskEditor=(()=>{
 			const config=settings(photo ?? {});
 			edit.disabled=!photo || busy;
 			edit.hidden=active;tools.hidden=!active;
-			canvas.classList.toggle('mask-deleting',active && tool==='delete');
+			for (const surface of [canvas,inspector]) surface.classList.toggle('mask-deleting',active && tool==='delete');
 			$('mask-apply').checked=config.enabled;
 			$('mask-strength-value').value=strength.value=config.strength;
 			strength.disabled=busy || config.effect==='fill';
@@ -133,19 +140,21 @@ const TileMaskEditor=(()=>{
 			const geo=geometry(target), point=geo.point(event);
 			if (!inPhoto(point,geo)) return true;
 			event.preventDefault();
-			$('canvas-viewport').focus({preventScroll:true});
-			gesture={id:event.pointerId,geo,points:[point],diameter:Number(width.value)*geo.sx};
-			canvas.setPointerCapture(event.pointerId);
+			(target.imageCell?inspector:$('canvas-viewport')).focus({preventScroll:true});
+			gesture={id:event.pointerId,geo,surface:geo.surface,points:[point],diameter:Number(width.value)*geo.sx};
+			geo.surface.setPointerCapture(event.pointerId);
+			onGestureChange();
 			drawOverlay(target);
 			return true;
 		}
 		function updatePoints(event) {
 			const {geo,points}=gesture, at=geo.point(event);
-			const p={x:clamp(at.x,0,geo.local.w),y:clamp(at.y,0,geo.local.h)};
+			const {x,y,right,bottom}=geo.limit;
+			const p={x:clamp(at.x,x,right),y:clamp(at.y,y,bottom)};
 			if (kind==='rect') points[1]=p;
 			else if (distance(points.at(-1),p)>=1.5*geo.sx) points.push(p);
 		}
-		canvas.addEventListener('pointermove',event=>{
+		function move(event) {
 			if (!active || (gesture && gesture.id!==event.pointerId)) return;
 			const target=getTarget();
 			if (!target?.preview.w || !target.preview.h) return;
@@ -153,8 +162,8 @@ const TileMaskEditor=(()=>{
 			hover=event.pointerType==='touch'?null:geo.point(event);
 			if (gesture && tool==='add') updatePoints(event);
 			drawOverlay(target);
-		});
-		canvas.addEventListener('pointerup',event=>{
+		}
+		function finish(event) {
 			if (gesture?.id!==event.pointerId) return;
 			const {geo,points,diameter}=gesture, {photo}=geo.target;
 			if (tool==='delete') {
@@ -178,11 +187,16 @@ const TileMaskEditor=(()=>{
 			if (kind==='brush') region.diameter=diameter/geo.fitted.diameterScale;
 			write(photo,{regions:[...settings(photo).regions,region]});
 			onCommit('ぼかし範囲を追加');
-		});
-		for (const type of ['pointercancel','lostpointercapture']) canvas.addEventListener(type,event=>{
+		}
+		function cancel(event) {
 			if (gesture?.id===event.pointerId) {resetGesture();drawOverlay();}
-		});
-		canvas.addEventListener('pointerleave',()=>{if (active && !gesture) {hover=null;drawOverlay();}});
+		}
+		for (const surface of [canvas,inspector]) {
+			surface.addEventListener('pointermove',move);
+			surface.addEventListener('pointerup',finish);
+			for (const type of ['pointercancel','lostpointercapture']) surface.addEventListener(type,cancel);
+			surface.addEventListener('pointerleave',()=>{if (active && !gesture) {hover=null;drawOverlay();}});
+		}
 		$('canvas-viewport').addEventListener('wheel',event=>{
 			if (!gesture) return;
 			event.preventDefault();
@@ -212,7 +226,7 @@ const TileMaskEditor=(()=>{
 		};
 		strength.onchange=()=>onCommit('ぼかしの強さ');
 		width.oninput=()=>{$('mask-brush-value').value=width.value+' px';drawOverlay();};
-		return {start,close,update,get active(){return active;},get interacting(){return !!gesture;}};
+		return {start,close,update,drawOverlay,get active(){return active;},get interacting(){return !!gesture;}};
 	}
 	return {create};
 })();

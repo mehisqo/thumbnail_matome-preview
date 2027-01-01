@@ -41,7 +41,7 @@ const TileColorPreload=(()=>{
 			schedulePreloading();
 		}
 		function preloadCanStart() {
-			return preloadSwitch.checked && !isBusy() && !document.hidden && !$('photo-inspector').open &&
+			return preloadSwitch.checked && !isBusy() && !document.hidden &&
 				preloadPointer===null && !isInteracting();
 		}
 		function schedulePreloading() {
@@ -82,7 +82,6 @@ const TileColorPreload=(()=>{
 
 		preloadSwitch.addEventListener('change',restartPreloading);
 		cacheLimit.addEventListener('change',restartPreloading);
-		$('photo-inspector').addEventListener('close',schedulePreloading);
 		document.addEventListener('visibilitychange',schedulePreloading);
 		document.addEventListener('pointerdown',event=>{
 			if (event.isPrimary!==false) preloadPointer=event.pointerId;

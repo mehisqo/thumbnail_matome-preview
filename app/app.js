@@ -14,7 +14,8 @@ const canvas = $('preview'), ctx = canvas.getContext('2d');
 const view=TileViewport.createViewport({
 	viewport:$('canvas-viewport'),stage:$('canvas-stage'),wrap:$('canvas-wrap'),canvas,
 	controls:{fit:$('view-fit'),actual:$('view-actual'),less:$('view-less'),value:$('view-zoom'),more:$('view-more'),reorder:$('view-reorder')},
-	onChange:updateMiniEditor,onClick:selectAtPointer,onPhotoDragStart:beginPhotoDrag,onReorderModeChange:exitCropForReorder
+	onChange:updateMiniEditor,onClick:selectAtPointer,onPhotoDragStart:beginPhotoDrag,onReorderModeChange:exitCropForReorder,
+	onGestureChange:()=>photoInspector.syncControls()
 });
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 const previewWillReadFrequently=false;
@@ -36,39 +37,70 @@ const {makeThumbnails,wideColorContext,writeMappedPixels,paintPhoto,paintDate,pi
 const maskEditor=TileMaskEditor.create({
 	$,canvas,
 	getTarget:()=>{
-		const photo=chosen(), cell=arrangement?.cells[photos.indexOf(photo)];
+		const photo=chosen();
+		if (photoInspector.photo) {
+			const view=photoInspector.geometry();
+			if (!photo || !view) return;
+			const panel={x:0,y:0,w:view.width,h:view.height};
+			return {photo,asset:assetOf(photo),cell:panel,layout:{width:view.width,height:view.height},preview:panel,imageCell:view.cell};
+		}
+		const cell=arrangement?.cells[photos.indexOf(photo)];
 		if (photo && cell) return {photo,asset:assetOf(photo),cell,layout:arrangement,preview:pixelCell(cell,previewScale)};
 	},
 	onBegin:()=>{
 		exitCropForReorder(true);
 		view.setReorderMode(false);
+		photoInspector.setOriginal(false);
 		checkGesture=null;
 		preloader.cancelScheduledPreload();
 	},
 	onChange:photo=>{updateBadge(photo);render(false,photo);},
 	onCommit:label=>recordEdit(label),
 	onUpdate:updateOverlays,
-	onClose:()=>preloader.restartPreloading()
+	onClose:()=>preloader.restartPreloading(),
+	onGestureChange:()=>photoInspector.syncControls()
 });
 const preloader=TileColorPreload.create({
 	$,assets,cache,renderer,operations,
 	getColorSettings:()=>({colorMode,profileConversion,previewSize}),
-	isBusy:()=>busy,isInteracting:()=>!!(drag || checkGesture || materialCheckGesture || maskEditor.active)
+	isBusy:()=>busy,isInteracting:()=>!!(drag || checkGesture || materialCheckGesture || maskEditor.active || photoInspector.photo || photoInspector.interacting)
 });
 const photoInspector=TilePhotoInspector.create({
-	$,
+	$,assetOf,renderer,getMode:()=>colorMode,isBusy:()=>busy,canSwitch:()=>!previewGestureActive(),
+	onSwitch(photo) {
+		closePreviewModes();
+		if (photo) {
+			$('settings-tab-photo').onclick();
+			select(photo.id);
+		} else {
+			view.setEnabled(!busy && photos.length>0);
+			updateOverlays();
+			preloader.restartPreloading();
+		}
+	},
+	onGestureChange:()=>photoInspector.syncControls(),
+	onViewport:()=>maskEditor.drawOverlay(),
+	onOriginal:()=>{closePreviewModes();updateOverlays();},
+	onEditStart:startInspectorEdit,onEditMove:moveInspectorCrop,onEditEnd:finishInspectorCrop,
 	decodePhoto:async (file,mode)=>{
 		preloader.cancelScheduledPreload();
 		if (preloader.running) await preloader.running;
 		return renderer.decodePhoto(file,mode);
-	},
-	createWideContext:(width,height)=>wideColorContext(width,height,true,previewWillReadFrequently),
-	writeMappedPixels
+	}
 });
 function openPhotoInspector(photo) {
-	if (!busy && photo) return photoInspector.show(assetOf(photo),colorMode,profileConversion);
+	if (!busy && photo) return photoInspector.show(photo);
 }
 $('view-original').onclick=()=>openPhotoInspector(chosen());
+function previewGestureActive() {
+	return !!(drag || checkGesture || materialCheckGesture || maskEditor.interacting || view.interacting);
+}
+function closePreviewModes() {
+	maskEditor.close(false);
+	cropMode=false;
+	view.setReorderMode(false);
+	previousPhotoClick=currentPhotoClick=null;
+}
 const {layoutPhotos, cropRect, resizeLayout, naturalLayoutWidth} = TileLayout;
 const number = (id, fallback, min, max) => Math.max(min, Math.min(max, Number($(id).value) || fallback));
 function syncSliderNumber(id) {
@@ -166,7 +198,7 @@ function recordEdit(label) {
 	updateEditHistoryButtons();
 }
 function applyEditHistory(redoing) {
-	if (busy || drag || checkGesture || materialCheckGesture || maskEditor.interacting) return false;
+	if (busy || previewGestureActive() || photoInspector.interacting) return false;
 	const state=editHistory.step(redoing);
 	if (!state) return false;
 
@@ -214,6 +246,7 @@ function lock(value) {
 	finishMaterialCheckGesture();
 	busy = value;
 	if (busy) {
+		photoInspector.finish(true);
 		maskEditor.close(false);
 		checkGesture=null;
 		clearFileDropIndicator();
@@ -229,7 +262,8 @@ function lock(value) {
 		preferences.syncHistoryControls();
 	}
 	$('sort-preview').disabled=value || !photos.length;
-	view.setEnabled(!value && photos.length>0);
+	view.setEnabled(!value && photos.length>0 && !photoInspector.photo);
+	photoInspector.update();
 	updateEditHistoryButtons();
 	updateMiniEditor();
 	updateOutputSize();
@@ -416,6 +450,7 @@ function updateOutputSize(o=options(),ratios=photos.map(ratioOf)) {
 		: summary.textContent;
 }
 function render(forceLayout = false, editedPhoto = null) {
+	photoInspector.reconcile(photos);
 	for (const id of Object.keys(settingsChoices)) syncSettingsChoice(id);
 	const previous=arrangement;
 	const dateFontPreview=$('date-font-preview');
@@ -428,7 +463,7 @@ function render(forceLayout = false, editedPhoto = null) {
 	$('density-label').textContent=o.mode==='fixed'?'1行の写真数':o.mode==='uniform'?'縦写真の枚数目安':'1行の写真の目安';
 	$('empty').hidden=photos.length>0; $('canvas-wrap').hidden=!photos.length;
 	$('canvas-stage').hidden=!photos.length;
-	view.setEnabled(!busy && photos.length>0);
+	view.setEnabled(!busy && photos.length>0 && !photoInspector.photo);
 	if (!busy) $('clear').disabled=!assets.length;
 	$('sort-preview').disabled=busy || !photos.length;
 	if (!photos.length) {
@@ -483,16 +518,20 @@ function render(forceLayout = false, editedPhoto = null) {
 	}
 	if (arrangement!==previous) view.layout(drawWidth,arrangement.height);
 	updateOverlays();
+	photoInspector.update();
 	if (repaint || editedPhoto || wasPending!==layoutPending) updateJpegEstimate();
 }
 function updateMiniEditor() {
 	const p=chosen(), cell=arrangement?.cells.find(c=>photos[c.index]?.id===selected);
 	updatePhotoSettings(p);
 	maskEditor.update(p,busy);
+	photoInspector.syncControls();
+	$('inspector-image').classList.toggle('crop-mode',cropMode);
+	$('inspector-image').classList.toggle('mask-editing',maskEditor.active);
 	const bar=$('mini-editor'), handle=$('reorder-handle'), original=$('view-original');
 	original.disabled=busy || !p;
 	original.hidden=true;
-	bar.hidden=!p || !cell || busy || !!drag?.moved || maskEditor.active;
+	bar.hidden=!!photoInspector.photo || !p || !cell || busy || !!drag?.moved || maskEditor.active;
 	canvas.classList.toggle('mask-editing',maskEditor.active);
 	handle.hidden=true;
 	canvas.classList.toggle('crop-mode',cropMode);
@@ -544,7 +583,24 @@ function updateMiniEditor() {
 	bar.style.top=`${y-area.top}px`;
 }
 let excludedPhotoId=null;
+function updatePhotoUpscaleWarning(photo) {
+	const warning=$('photo-upscale-warning');
+	const cell=photo && !layoutPending && arrangement?.cells[photos.indexOf(photo)];
+	let message='';
+	if (cell) {
+		const {w,h}=pixelCell(cell);
+		if (w>0 && h>0) {
+			const original=oriented(photo);
+			const crop=cropRect(original.w,original.h,w/h,photo.zoom,photo.px,photo.py);
+			if (Math.max(w/crop.w,h/crop.h)>1+1e-7) {
+				message='合成保存で切り取り後の写真が出力枠より小さいため、拡大されて画質が低下することがあります。';
+			}
+		}
+	}
+	if (warning.textContent!==message) warning.textContent=message;
+}
 function updatePhotoSettings(photo) {
+	updatePhotoUpscaleWarning(photo);
 	const excluded=collection.getAsset(excludedPhotoId);
 	const canRestore=excluded && !photos.includes(excluded.placement);
 	$('photo-restore').hidden=!canRestore;
@@ -580,6 +636,7 @@ function rebuildList() {
 		let card=materialCards.get(asset.id);
 		if (card) {
 			card.children[0].checked=included;
+			card.children[4].hidden=!included || materialCleanup.active;
 			card.classList.toggle('unused',!included);
 			materialCleanup.updateRow(asset,card);
 			ordered.push(card);
@@ -609,8 +666,12 @@ function rebuildList() {
 				materialCleanup.toggle(asset,card);
 				return;
 			}
-			if (busy) return;
+			if (busy || previewGestureActive() || photoInspector.interacting) return;
 			const p=photos.find(p=>p.assetId===asset.id);
+			if (photoInspector.photo && p && photoInspector.has(p.id)) {
+				photoInspector.switchTo(p.id);
+				return;
+			}
 			select(p?.id || null);
 			if (p) scrollToSelected();
 		});
@@ -622,7 +683,12 @@ function rebuildList() {
 		remove.addEventListener('change',()=>materialCleanup.toggle(asset,card));
 		remove.addEventListener('pointerdown',event=>beginMaterialCheckGesture(event,card,remove,true));
 		removal.append(remove,duplicate);
-		card.append(check,button,edit,removal);materialCards.set(asset.id,card);ordered.push(card);
+		const original=document.createElement('button');
+		original.className='small material-original';original.type='button';original.innerHTML=$('view-original').innerHTML;
+		original.disabled=busy;original.hidden=!included || materialCleanup.active;
+		original.title=asset.name+' を原寸表示';original.setAttribute('aria-label',original.title);
+		original.onclick=()=>{if (photos.includes(asset.placement)) openPhotoInspector(asset.placement);};
+		card.append(check,button,edit,removal,original);materialCards.set(asset.id,card);ordered.push(card);
 		materialCleanup.updateRow(asset,card);
 		updateBadge(asset.placement);
 	});
@@ -656,7 +722,7 @@ function setMaterialPlacement(items,checked) {
 
 const materialList=$('photo-list');
 function beginMaterialCheckGesture(event,card,check,removing) {
-	if (materialCheckGesture || checkGesture || drag || check.disabled ||
+	if (materialCheckGesture || checkGesture || drag || maskEditor.interacting || photoInspector.interacting || check.disabled ||
 		(removing ? !materialCleanup.manual : busy) || event.button!==0 || event.isPrimary===false) return;
 	event.preventDefault();
 	check.focus({preventScroll:true});
@@ -739,6 +805,7 @@ function forgetSelection(id) {
 	if (id===selectionAnchor) selectionAnchor=selected;
 }
 function setActivePhoto(id, editedPhoto=null, forceLayout=false) {
+	if (photoInspector.photo && photoInspector.photo.id!==id) photoInspector.switchTo(null);
 	const previous=selected;
 	if (id!==selected) {maskEditor.close(false);cropMode=false;drag=null;}
 	selected=id; const p=chosen(); $('editor').hidden=!p;
@@ -761,7 +828,8 @@ function setActivePhoto(id, editedPhoto=null, forceLayout=false) {
 }
 function changePhoto(fn,label) {
 	const photo=chosen();
-	if (!photo || busy) return;
+	if (!photo || busy || photoInspector.interacting || maskEditor.interacting) return;
+	photoInspector.setOriginal(false);
 	fn(photo);
 	select(photo.id,photo);
 	if (label) recordEdit(label);
@@ -897,8 +965,10 @@ function capturePhotoDrag(event,photo,details) {
 	$('canvas-viewport').focus({preventScroll:true});
 	drag={id:photo.id,pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,moved:false,...details};
 	canvas.setPointerCapture(event.pointerId);
+	photoInspector.syncControls();
 }
 function beginPhotoDrag(event,reorder) {
+	if (photoInspector.photo) return false;
 	if (maskEditor.active) return maskEditor.start(event);
 	if ((!cropMode && (!reorder || photos.length<2)) || drag || checkGesture || !arrangement ||
 		event.ctrlKey || event.metaKey || event.shiftKey) return false;
@@ -918,13 +988,42 @@ $('reorder-handle').addEventListener('pointerdown',event=>{
 	if (busy || drag || checkGesture || !photo || $('reorder-handle').hidden || event.button!==0) return;
 	capturePhotoDrag(event,photo,{target:null});
 });
-let pendingCrop=null, cropFrame=null;
+let pendingCrop=null, cropFrame=null, inspectorCrop=null;
+function startInspectorEdit(event,{cell}) {
+	if (maskEditor.active) return maskEditor.start(event)?'mask':false;
+	if (!cropMode) return false;
+	const photo=chosen(), rect=$('inspector-image').getBoundingClientRect();
+	const pos={x:event.clientX-rect.left,y:event.clientY-rect.top};
+	if (!photo || pos.x<cell.x || pos.y<cell.y || pos.x>=cell.x+cell.w || pos.y>=cell.y+cell.h) return false;
+	const {w,h}=oriented(photo), crop=cropRect(w,h,cell.w/cell.h,photo.zoom,photo.px,photo.py);
+	inspectorCrop={photo,px:photo.px,py:photo.py,sx:w>crop.w?crop.w/cell.w/(w-crop.w):0,sy:h>crop.h?crop.h/cell.h/(h-crop.h):0};
+	return 'crop';
+}
+function moveInspectorCrop(dx,dy) {
+	const {photo,sx,sy}=inspectorCrop;
+	photo.px=TilePhotoMask.clamp(photo.px-dx*sx,0,1);
+	photo.py=TilePhotoMask.clamp(photo.py-dy*sy,0,1);
+	pendingCrop=photo;
+	if (cropFrame===null) cropFrame=requestAnimationFrame(flushCrop);
+}
+function finishInspectorCrop(cancel) {
+	const {photo,px,py}=inspectorCrop;
+	inspectorCrop=null;
+	const changed=photo.px!==px || photo.py!==py;
+	if (cancel && changed) {
+		Object.assign(photo,{px,py});
+		pendingCrop=photo;
+	}
+	flushCrop();
+	if (!cancel && changed) recordEdit('切り取り位置');
+}
 function flushCrop() {
 	if (cropFrame!==null) cancelAnimationFrame(cropFrame);
 	cropFrame=null;
 	if (!pendingCrop) return;
 	const cell=arrangement?.cells[photos.indexOf(pendingCrop)];
 	if (cell) {paintCell(cell);updateBadge(pendingCrop);updateJpegEstimate();}
+	photoInspector.update();
 	pendingCrop=null;
 }
 canvas.addEventListener('pointermove',event=>{
@@ -963,7 +1062,7 @@ function insidePreview(event,pos) {
 canvas.addEventListener('pointerup',event=>{
 	if (!drag || drag.pointerId!==event.pointerId) return;
 	flushCrop();
-	const finished=drag;drag=null;
+	const finished=drag;drag=null;photoInspector.syncControls();
 	if (finished.crop && finished.moved) recordEdit('切り取り位置');
 	if (!busy && finished.direct && !finished.moved &&
 		Math.hypot(event.clientX-finished.clientX,event.clientY-finished.clientY)<=5 &&
@@ -998,14 +1097,25 @@ function exitCropForReorder(enabled) {
 	updateOverlays();
 }
 $('crop-mode').onclick=()=>{
-	if (busy) return;
-	drag=null;
+	if (busy || previewGestureActive() || photoInspector.interacting) return;
+	photoInspector.setOriginal(false);
 	maskEditor.close(false);
 	cropMode=!cropMode;
 	if (cropMode) view.setReorderMode(false);
 	updateOverlays();
 };
-document.addEventListener('keydown',event=>{if(event.key==='Escape'){maskEditor.close(false);finishMaterialCheckGesture();flushCrop();if(drag?.crop && drag.moved)recordEdit('切り取り位置');drag=null;checkGesture=null;cropMode=false;updateOverlays();}});
+document.addEventListener('keydown',event=>{
+	if (event.key!=='Escape') return;
+	photoInspector.finish(true);
+	finishMaterialCheckGesture();
+	if (drag?.crop && drag.moved) {
+		const photo=chosen();
+		Object.assign(photo,{px:drag.px,py:drag.py});
+		pendingCrop=photo;
+	}
+	drag=null;checkGesture=null;
+	flushCrop();closePreviewModes();updateOverlays();
+});
 $('ratio').addEventListener('change',()=>changePhoto(p=>{
 	if ($('ratio').value==='custom') setCustomRatio(p);
 	else {delete p.customRatio;p.ratio=$('ratio').value==='original'?'original':Number($('ratio').value);}
@@ -1031,7 +1141,7 @@ function move(delta) {
 }
 $('earlier').onclick=()=>move(-1); $('later').onclick=()=>move(1);
 $('remove').onclick=()=>{
-	if (busy || !selected) return;
+	if (busy || !selected || previewGestureActive() || photoInspector.interacting) return;
 	const id=selected;
 	excludedPhotoId=chosen().assetId;
 	collection.removePlacement(id);
@@ -1051,7 +1161,7 @@ $('photo-restore').onclick=()=>{
 	select(photo.id);
 	recordEdit('写真を配置');
 };
-$('deselect').onclick=()=>select(null);
+$('deselect').onclick=()=>{if (!previewGestureActive() && !photoInspector.interacting) select(null);};
 $('sort-preview').onclick=()=>{
 	if (busy || !photos.length) return;
 	drag=null;
@@ -1146,7 +1256,7 @@ function clearFileDropIndicator() {
 	document.body.classList.remove('file-dragover');
 }
 function acceptsExternalImages() {
-	return !busy && !drag && !checkGesture && !materialCheckGesture && !maskEditor.interacting && !$('photo-inspector').open;
+	return !busy && !previewGestureActive() && !photoInspector.interacting;
 }
 function handleFileDrag(event) {
 	if (!event.dataTransfer?.types.includes('Files')) return;

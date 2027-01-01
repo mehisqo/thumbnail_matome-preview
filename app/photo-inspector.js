@@ -4,28 +4,21 @@ const TilePhotoInspector=(()=>{
 	const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 	const cacheLimit=10, cacheBudget=384*1024*1024;
 	const bitmapBytes=({width,height})=>width*height*4;
+	const raw={rotation:0,flipX:false,flipY:false,ratio:'original',zoom:1,px:.5,py:.5};
 
-	function create({$,decodePhoto,createWideContext,writeMappedPixels}) {
-		const dialog=$('photo-inspector'), area=$('canvas-area'), viewport=$('inspector-viewport');
-		const canvas=$('inspector-image'), context=canvas.getContext('2d');
-		const name=$('inspector-name'), status=$('inspector-status');
-		const fit=$('inspector-fit'), actual=$('inspector-actual'), close=$('inspector-close');
-		const profile=$('inspector-profile'), conversion=$('inspector-conversion'), scaleLabel=$('inspector-scale');
-		const cache=new Map();
-		let cachedBytes=0;
-		let asset, source, wide, mode, fitting, scale, centerX, centerY;
-		let loading=false, closeRequested=false, pan=null, frame=null;
-		let backdropPointer=null, backdropReleased=false;
+	function create({$,assetOf,getMode,isBusy,canSwitch,onSwitch,onGestureChange,onViewport,onOriginal,onEditStart,onEditMove,onEditEnd,decodePhoto,renderer}) {
+		const viewport=$('inspector-viewport'), canvas=$('inspector-image'), context=canvas.getContext('2d');
+		const strip=$('photo-preview-tabs'), composite=$('composite-tab'), status=$('inspector-status');
+		const fit=$('inspector-fit'), actual=$('inspector-actual'), original=$('inspector-original'), scaleLabel=$('inspector-scale');
+		const tabs=new Map(), cache=new Map();
+		let tab=null, source=null, sourceKey=null, wide=null, loadTask=null, failedKey=null, frame=null, pan=null, cachedBytes=0;
+		const key=(photo,mode)=>photo.assetId+'_'+(mode==='ignore'?'ignore':'managed');
+		const desired=()=>tab && key(tab.photo,getMode());
+		const allowed=()=>!pan && canSwitch();
 
-		// STD and GRD share the same managed decode.
-		const cacheKey=colorMode=>asset.id+'_'+(colorMode==='ignore'?'ignore':'managed');
-		function takeCached(colorMode) {
-			const key=cacheKey(colorMode), bitmap=cache.get(key);
-			if (bitmap) {
-				cache.delete(key);
-				cachedBytes-=bitmapBytes(bitmap);
-			}
-			return bitmap;
+		function releaseWide() {
+			if (wide) wide.canvas.width=wide.canvas.height=0;
+			wide=null;
 		}
 		function discard(key) {
 			const bitmap=cache.get(key);
@@ -33,103 +26,199 @@ const TilePhotoInspector=(()=>{
 			cachedBytes-=bitmapBytes(bitmap);
 			bitmap.close();
 		}
-		function discardOldest() {
-			discard(cache.keys().next().value);
+		function trim(bytes=0,count=0) {
+			while (cache.size && (cache.size+count>cacheLimit || cachedBytes+bytes>cacheBudget)) discard(cache.keys().next().value);
 		}
-		function reserveBitmap(bytes) {
-			while (cache.size && (cache.size>=cacheLimit || cachedBytes+bytes>cacheBudget)) discardOldest();
+		function retain(key,bitmap) {
+			const bytes=bitmapBytes(bitmap);
+			if (bytes>cacheBudget) {bitmap.close();return;}
+			if (cache.has(key)) discard(key);
+			cache.set(key,bitmap);cachedBytes+=bytes;
+			trim();
 		}
-		function retainSource() {
-			if (!source) return;
-			const bytes=bitmapBytes(source);
-			if (bytes<=cacheBudget) {
-				reserveBitmap(bytes);
-				cache.set(cacheKey(mode),source);
-				cachedBytes+=bytes;
-			} else source.close();
-			source=null;
-		}
-
-		function showStatus(message) {
-			status.textContent=message;
-			status.hidden=!message;
-			fit.disabled=actual.disabled=!source;
-		}
-		function positionDialog() {
-			const rect=area.getBoundingClientRect();
-			const left=Math.max(0,rect.left), top=Math.max(0,rect.top);
-			const right=Math.min(window.innerWidth,rect.right), bottom=Math.min(window.innerHeight,rect.bottom);
-			dialog.style.left=left+'px';
-			dialog.style.top=top+'px';
-			dialog.style.width=Math.max(1,right-left)+'px';
-			dialog.style.height=Math.max(1,bottom-top)+'px';
-		}
-		function releaseWide() {
-			if (wide) wide.canvas.width=wide.canvas.height=0;
-			wide=null;
-		}
-		function releasePixels() {
-			if (source) source.close();
-			source=null;
+		function releaseSource() {
+			if (source) retain(sourceKey,source);
+			source=sourceKey=null;
 			releaseWide();
-			canvas.width=canvas.height=0;
-			pan=null;
 		}
-		function closeInspector() {
-			backdropPointer=null;
-			backdropReleased=false;
-			if (loading) {
-				closeRequested=true;
-				showStatus('写真の読み込みが終わるまでお待ちください…');
+		function take(key) {
+			const bitmap=cache.get(key);
+			if (bitmap) {cache.delete(key);cachedBytes-=bitmapBytes(bitmap);}
+			return bitmap;
+		}
+		function showStatus(text) {
+			status.textContent=text;status.hidden=!text;
+		}
+		function syncControls() {
+			const blocked=!allowed();
+			composite.disabled=blocked;
+			for (const {button,close} of tabs.values()) button.disabled=close.disabled=blocked;
+			fit.disabled=actual.disabled=original.disabled=!source || blocked || isBusy();
+		}
+		function refreshTabs() {
+			composite.setAttribute('aria-pressed',String(!tab));
+			for (const entry of tabs.values()) entry.button.setAttribute('aria-pressed',String(tab===entry));
+			viewport.hidden=!tab;
+			$('inspector-toolbar').hidden=!tab;
+			$('canvas-area').classList.toggle('photo-tab-active',!!tab);
+			$('canvas-viewport').inert=!!tab;
+			$('composite-view-controls').hidden=!!tab;
+			$('composite-sort-controls').hidden=!!tab;
+			syncControls();
+		}
+		function update() {
+			syncControls();
+			if (!tab || isBusy()) return;
+			const target=desired();
+			if (sourceKey===target && source) {
+				showStatus('');
+				redraw();
 				return;
 			}
+			if (failedKey===target) return;
+			if (loadTask) {showStatus('原寸画像を読み込み中…');return loadTask;}
+			const cached=take(target);
+			if (cached) {
+				releaseSource();
+				source=cached;sourceKey=target;
+				trim(bitmapBytes(source),1);
+				showStatus('');syncControls();redraw();
+				return;
+			}
+			const photo=tab.photo, asset=assetOf(photo), mode=getMode();
+			trim(bitmapBytes(asset)+(source?bitmapBytes(source):0),source?2:1);
+			// The retained viewport keeps the previous color appearance while a
+			// new decode is pending. Free the old full bitmap before decoding.
+			releaseSource();trim(bitmapBytes(asset),1);
+			showStatus('原寸画像を読み込み中…');syncControls();
+			loadTask=(async()=>{
+				try {
+					const decoded=await decodePhoto(asset.file,mode);
+					if (desired()===target) {
+						source=decoded;sourceKey=target;
+						trim(bitmapBytes(source),1);
+					} else if (tabs.has(photo.id)) retain(target,decoded);
+					else decoded.close();
+				} catch {
+					if (desired()===target) {
+						failedKey=target;
+						showStatus('原寸画像を読み込めませんでした。');
+					}
+				} finally {
+					loadTask=null;
+					update();
+				}
+			})();
+			return loadTask;
+		}
+		function pick(next) {
+			if (tab===next) return update();
+			const previous=tab;
+			releaseSource();
 			if (frame!==null) cancelAnimationFrame(frame);
 			frame=null;
-			retainSource();
-			releasePixels();
-			asset=null;
-			dialog.close();
-			const trigger=$('view-original');
-			(trigger.hidden?$('canvas-viewport'):trigger).focus({preventScroll:true});
+			canvas.width=canvas.height=0;
+			tab=next;failedKey=null;
+			if (tab) tab.original=false;
+			showStatus('');scaleLabel.textContent='';
+			$('inspector-raw-label').hidden=true;
+			original.setAttribute('aria-pressed','false');
+			refreshTabs();
+			onSwitch(tab?.photo ?? null,previous?.photo ?? null);
+			return update();
 		}
-		function fitScale() {
-			return TileViewport.fitScale(source.width,source.height,viewport.clientWidth,viewport.clientHeight);
+		function show(photo) {
+			if (!allowed()) return;
+			let entry=tabs.get(photo.id);
+			if (!entry) {
+				const name=assetOf(photo).name, group=document.createElement('span');
+				const button=document.createElement('button'), close=document.createElement('button');
+				button.type=close.type='button';button.className='small';close.className='small';
+				button.textContent=button.title=name;close.textContent='×';
+				close.setAttribute('aria-label',name+' のタブを閉じる');
+				entry={photo,button,close,group,fitting:true,scale:1,x:null,y:null,original:false};
+				button.onclick=()=>switchTo(photo.id);
+				close.onclick=()=>closeTab(photo.id);
+				group.className='photo-preview-tab';group.append(button,close);strip.append(group);
+				tabs.set(photo.id,entry);
+			}
+			const result=pick(entry);
+			entry.button.focus();
+			return result;
 		}
-		function currentScale() {return fitting?fitScale():scale;}
-		function constrainCenter(current,width=viewport.clientWidth,height=viewport.clientHeight) {
-			const visibleWidth=Math.min(source.width,width/current);
-			const visibleHeight=Math.min(source.height,height/current);
-			centerX=clamp(centerX,visibleWidth/2,source.width-visibleWidth/2);
-			centerY=clamp(centerY,visibleHeight/2,source.height-visibleHeight/2);
-			return {visibleWidth,visibleHeight};
+		function switchTo(id) {
+			if (!allowed() || (id!==null && !tabs.has(id))) return;
+			const result=pick(tabs.get(id) ?? null);
+			(tab?.button ?? composite).focus({preventScroll:true});
+			return result;
+		}
+		function removeEntry(id) {
+			const entry=tabs.get(id);
+			if (!entry) return;
+			entry.group.remove();
+			tabs.delete(id);
+			if (entry===tab) pick(null);
+		}
+		function closeTab(id) {
+			if (!allowed() || !tabs.has(id)) return;
+			if (tab?.photo.id===id) {
+				const ids=Array.from(tabs.keys()), index=ids.indexOf(id);
+				pick(tabs.get(ids[index-1] ?? ids[index+1]) ?? null);
+			}
+			removeEntry(id);
+			(tab?.button ?? composite).focus({preventScroll:true});
+		}
+		composite.onclick=()=>switchTo(null);
+
+		function imageSize() {
+			const photo=tab.original?raw:tab.photo;
+			const turned=photo.rotation%180!==0, w=turned?source.height:source.width, h=turned?source.width:source.height;
+			const frame=TileLayout.cropRect(w,h,photo.ratio==='original'?w/h:photo.ratio);
+			return {photo,frame,w:frame.w/photo.zoom,h:frame.h/photo.zoom};
+		}
+		function viewportFit({frame}) {
+			return TileViewport.fitScale(frame.w,frame.h,viewport.clientWidth,viewport.clientHeight);
+		}
+		function geometry() {
+			if (!tab || !source) return null;
+			const dimensions=imageSize(), {photo,w,h}=dimensions, width=viewport.clientWidth, height=viewport.clientHeight;
+			if (!width || !height) return null;
+			if (tab.fitting) {
+				const fitted=viewportFit(dimensions), drawWidth=dimensions.frame.w*fitted, drawHeight=dimensions.frame.h*fitted;
+				tab.x=w/2;tab.y=h/2;
+				return {width,height,photo,scale:fitted*photo.zoom,cell:{x:Math.floor((width-drawWidth)/2),
+					y:Math.floor((height-drawHeight)/2),w:drawWidth,h:drawHeight}};
+			}
+			const scale=tab.scale;
+			const vw=Math.min(w,width/scale), vh=Math.min(h,height/scale);
+			tab.x=clamp(tab.x ?? w/2,vw/2,w-vw/2);
+			tab.y=clamp(tab.y ?? h/2,vh/2,h-vh/2);
+			return {width,height,photo,scale,cell:{x:Math.floor(width/2-tab.x*scale),y:Math.floor(height/2-tab.y*scale),
+				w:w*scale,h:h*scale}};
 		}
 		function draw() {
-			if (!source) return;
-			const width=viewport.clientWidth, height=viewport.clientHeight;
-			if (!width || !height) return;
-			const zoom=currentScale();
-			const {visibleWidth,visibleHeight}=constrainCenter(zoom,width,height);
-			// Keep source and canvas pixels aligned at 100%.
-			const sourceX=centerX-visibleWidth/2, sourceY=centerY-visibleHeight/2;
-			const sx=zoom===1?Math.floor(sourceX):sourceX;
-			const sy=zoom===1?Math.floor(sourceY):sourceY;
-			scaleLabel.textContent=Number((zoom*100).toFixed(1))+'%';
-			fit.setAttribute('aria-pressed',String(fitting));
-			actual.setAttribute('aria-pressed',String(!fitting && zoom===1));
-			const dx=Math.floor((width-visibleWidth*zoom)/2), dy=Math.floor((height-visibleHeight*zoom)/2);
-
+			const view=geometry();
+			if (!view) return;
+			const {width,height,photo,scale,cell}=view;
 			if (canvas.width!==width || canvas.height!==height) {
-				canvas.width=width;
-				canvas.height=height;
+				canvas.width=width;canvas.height=height;
 				releaseWide();
 			}
-			if (mode==='detail') wide ??= createWideContext(width,height);
+			if (getMode()==='detail') wide ??= renderer.wideColorContext(width,height,true,false);
+			else releaseWide();
 			const target=wide ?? context;
-			target.imageSmoothingEnabled=zoom<2;
+			target.imageSmoothingEnabled=tab.fitting || scale<2;
 			target.imageSmoothingQuality='high';
 			target.clearRect(0,0,width,height);
-			target.drawImage(source,sx,sy,visibleWidth,visibleHeight,dx,dy,visibleWidth*zoom,visibleHeight*zoom);
-			if (wide) writeMappedPixels(wide,context,width,height);
+			renderer.paintPhoto(target,source,photo,cell);
+			if (wide) renderer.writeMappedPixels(wide,context,width,height);
+			for (const _ of TilePhotoMask.paint(context,photo,source.width,source.height,cell,{x:0,y:0,w:width,h:height})) {}
+			scaleLabel.textContent=Number((scale*100).toFixed(1))+'%';
+			fit.setAttribute('aria-pressed',String(tab.fitting));
+			actual.setAttribute('aria-pressed',String(!tab.fitting && scale===1));
+			original.setAttribute('aria-pressed',String(tab.original));
+			$('inspector-raw-label').hidden=!tab.original;
+			onViewport();
 		}
 		function redraw() {
 			if (frame!==null || !source) return;
@@ -137,206 +226,104 @@ const TilePhotoInspector=(()=>{
 				frame=null;
 				try {draw();}
 				catch {
-					releasePixels();
+					canvas.width=canvas.height=0;
+					releaseWide();
 					showStatus('原寸表示を描画できませんでした。');
 				}
 			});
 		}
 		function setFit(value) {
-			fitting=value;
-			scale=1;
-			if (source) {
-				centerX=source.width/2;
-				centerY=source.height/2;
-			}
+			if (!tab || !source || !allowed()) return;
+			tab.fitting=value;tab.scale=1;tab.x=tab.y=null;
 			redraw();
 		}
-		function resize() {
-			if (!dialog.open) return;
-			positionDialog();
+		function setOriginal(value) {
+			if (!tab || tab.original===value) return;
+			tab.original=value;
+			$('inspector-raw-label').hidden=!value;
+			original.setAttribute('aria-pressed',String(value));
 			redraw();
 		}
-		new ResizeObserver(resize).observe(area);
-		window.addEventListener('resize',resize);
-
-		function syncColorControls() {
-			profile.checked=mode!=='ignore';
-			profile.disabled=loading;
-			conversion.disabled=loading || !profile.checked;
-		}
-		function showSource() {
-			centerX ??= source.width/2;
-			centerY ??= source.height/2;
-			showStatus('');
-			redraw();
-		}
-		async function loadSource(previousMode) {
-			source=takeCached(mode);
-			if (source) {
-				syncColorControls();
-				showSource();
-				return;
-			}
-
-			reserveBitmap(bitmapBytes(asset));
-			loading=true;
-			syncColorControls();
-			showStatus('原寸画像を読み込み中…');
-			try {
-				const decoded=await decodePhoto(asset.file,mode);
-				if (closeRequested) {
-					decoded.close();
-					return;
-				}
-				reserveBitmap(bitmapBytes(decoded));
-				source=decoded;
-				showSource();
-			} catch {
-				if (previousMode) {
-					source=takeCached(previousMode);
-					if (source) mode=previousMode;
-				}
-				if (!closeRequested) showStatus('原寸画像を読み込めませんでした。');
-			} finally {
-				loading=false;
-				syncColorControls();
-				if (closeRequested) closeInspector();
-			}
-		}
-		profile.onchange=conversion.onchange=()=>{
-			if (loading || !dialog.open) return;
-			const next=profile.checked?conversion.value:'ignore';
-			const previousMode=mode;
-			const reload=!source || (mode==='ignore')!==(next==='ignore');
-			if (reload) {
-				retainSource();
-				releaseWide();
-				pan=null;
-				mode=next;
-				return loadSource(previousMode);
-			}
-			mode=next;
-			if (mode!=='detail') releaseWide();
-			syncColorControls();
-			showStatus('');
-			redraw();
-		};
-
 		fit.onclick=()=>setFit(true);
 		actual.onclick=()=>setFit(false);
-		close.onclick=closeInspector;
-		function onBackdrop(event) {
-			if (event.target!==dialog) return false;
-			const {left,top,right,bottom}=dialog.getBoundingClientRect();
-			return event.clientX<left || event.clientX>=right || event.clientY<top || event.clientY>=bottom;
-		}
-		dialog.addEventListener('pointerdown',event=>{
-			backdropPointer=event.button===0 && onBackdrop(event)?event.pointerId:null;
-			backdropReleased=false;
-		},true);
-		dialog.addEventListener('pointerup',event=>{
-			backdropReleased=backdropPointer===event.pointerId && onBackdrop(event);
-			backdropPointer=null;
-		},true);
-		dialog.addEventListener('pointercancel',()=>{
-			backdropPointer=null;
-			backdropReleased=false;
-		},true);
-		dialog.addEventListener('click',event=>{
-			const dismiss=backdropReleased && onBackdrop(event);
-			backdropReleased=false;
-			if (!dismiss) return;
-			event.preventDefault();
-			event.stopPropagation();
-			closeInspector();
-		});
-		dialog.addEventListener('cancel',event=>{
-			event.preventDefault();
-			closeInspector();
-		});
-		dialog.addEventListener('keydown',event=>{
-			event.stopPropagation();
-			if (event.key==='Escape') {
-				event.preventDefault();
-				closeInspector();
-			}
-		});
-		for (const type of ['dragover','drop']) dialog.addEventListener(type,event=>event.preventDefault());
+		original.onclick=()=>{
+			if (!tab || !allowed()) return;
+			onOriginal();
+			setOriginal(!tab.original);
+		};
+		new ResizeObserver(redraw).observe(viewport);
 
 		canvas.addEventListener('wheel',event=>{
-			if (!source || !event.deltaY) return;
+			if (!source || !event.deltaY || !tab) return;
 			event.preventDefault();
-			const before=currentScale(), minimum=fitScale();
-			const after=Math.max(minimum,TileViewport.stepScale(before,event.deltaY<0?1:-1));
-			if (before===after) return;
-			if (after===minimum) {
-				setFit(true);
-				return;
-			}
-			constrainCenter(before);
-			const rect=canvas.getBoundingClientRect(), x=event.clientX-rect.left-viewport.clientWidth/2;
-			const y=event.clientY-rect.top-viewport.clientHeight/2;
-			centerX+=x/before-x/after;
-			centerY+=y/before-y/after;
-			fitting=false;
-			scale=after;
-			constrainCenter(after);
+			if (!allowed() || isBusy()) return;
+			const dimensions=imageSize(), fitted=viewportFit(dimensions)*dimensions.photo.zoom;
+			const before=tab.fitting?fitted:tab.scale;
+			const next=Math.max(Math.min(1,fitted),TileViewport.stepScale(before,event.deltaY<0?1:-1));
+			if (next===before) return;
+			if ((before>fitted && next<=fitted) || (before<fitted && next>=fitted)) {setFit(true);return;}
+			geometry();
+			const rect=canvas.getBoundingClientRect(), x=event.clientX-rect.left-viewport.clientWidth/2, y=event.clientY-rect.top-viewport.clientHeight/2;
+			tab.x+=x/before-x/next;tab.y+=y/before-y/next;
+			tab.fitting=false;tab.scale=next;
 			redraw();
 		},{passive:false});
-
 		canvas.addEventListener('pointerdown',event=>{
-			if (!source || fitting || event.button!==0 || pan) return;
+			if (!source || !tab || !allowed() || isBusy() || event.isPrimary===false || ![0,1].includes(event.button)) return;
+			const view=geometry();
+			if (!view) return;
+			const editing=event.button===0 && !tab.original && onEditStart(event,view);
+			if (editing==='mask') return;
+			if (!editing && tab.fitting) return;
+			event.preventDefault?.();
 			canvas.focus({preventScroll:true});
-			pan={id:event.pointerId,x:event.clientX,y:event.clientY};
+			pan={id:event.pointerId,x:event.clientX,y:event.clientY,editing};
 			canvas.setPointerCapture(event.pointerId);
+			onGestureChange();
 		});
 		canvas.addEventListener('pointermove',event=>{
 			if (event.pointerId!==pan?.id) return;
-			centerX-=(event.clientX-pan.x)/scale;
-			centerY-=(event.clientY-pan.y)/scale;
-			constrainCenter(scale);
-			pan.x=event.clientX;
-			pan.y=event.clientY;
-			redraw();
+			const dx=event.clientX-pan.x, dy=event.clientY-pan.y;
+			if (pan.editing) onEditMove(dx,dy);
+			else {tab.x-=dx/tab.scale;tab.y-=dy/tab.scale;redraw();}
+			pan.x=event.clientX;pan.y=event.clientY;
 		});
+		function finish(cancel=false) {
+			if (!pan) return false;
+			const {id,editing}=pan;
+			pan=null;
+			if (canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id);
+			if (editing) onEditEnd(cancel);
+			onGestureChange();
+			return true;
+		}
 		for (const type of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(type,event=>{
-			if (event.pointerId===pan?.id) pan=null;
+			if (event.pointerId===pan?.id) finish(type!=='pointerup');
 		});
 		canvas.addEventListener('keydown',event=>{
-			if (!source || fitting) return;
 			const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
-			if (!Array.isArray(direction)) return;
+			if (!source || tab.fitting || !allowed() || isBusy() || !Array.isArray(direction)) return;
 			event.preventDefault();
-			const step=event.shiftKey?128:32;
-			centerX+=step*direction[0]/scale;
-			centerY+=step*direction[1]/scale;
-			constrainCenter(scale);
-			redraw();
+			const step=(event.shiftKey?128:32)/tab.scale;
+			tab.x+=step*direction[0];tab.y+=step*direction[1];redraw();
 		});
-
-		return {
-			clearCache() {
-				while (cache.size) discardOldest();
-			},
-			discardAsset(id) {
-				for (const key of cache.keys()) if (key.startsWith(id+'_')) discard(key);
-			},
-			async show(selectedAsset,colorMode,preferredConversion) {
-				if (dialog.open) return;
-				asset=selectedAsset;
-				mode=colorMode;
-				conversion.value=preferredConversion;
-				fitting=true;
-				scale=1;
-				centerX=centerY=null;
-				scaleLabel.textContent='';
-				closeRequested=false;
-				name.textContent=name.title=asset.name+(asset.placement?.redaction?.regions.length?'（加工前）':'');
-				positionDialog();
-				dialog.showModal();
-				return loadSource();
-			}
-		};
+		function discardAsset(assetId) {
+			for (const [id,entry] of tabs) if (entry.photo.assetId===assetId) removeEntry(id);
+			for (const cached of cache.keys()) if (cached.startsWith(assetId+'_')) discard(cached);
+		}
+		function reconcile(photos) {
+			if (!tabs.size) return;
+			const included=new Set(photos.map(photo=>photo.id));
+			for (const id of tabs.keys()) if (!included.has(id)) removeEntry(id);
+		}
+		function clearCache() {
+			if (tab) pick(null);
+			for (const id of tabs.keys()) removeEntry(id);
+			for (const cached of cache.keys()) discard(cached);
+		}
+		refreshTabs();
+		return {show,switchTo,closeTab,update,syncControls,setOriginal,geometry,finish,discardAsset,clearCache,reconcile,
+			has:id=>tabs.has(id),get photo(){return tab?.photo;},get interacting(){return !!pan;}};
 	}
 	return {create};
 })();
