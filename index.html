@@ -266,23 +266,33 @@
 					<p id="photo-upscale-warning" role="status"></p>
 					<button id="reset-photo" class="wide"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg>調整を戻す</button>
 					<section id="photo-mask-settings">
-						<h3>ぼかし範囲 <output id="mask-count" aria-live="polite"></output></h3>
+						<h3>加工範囲 <output id="mask-count" aria-live="polite"></output></h3>
 						<label class="mask-apply"><input id="mask-apply" type="checkbox" checked> 加工を適用</label>
 						<div class="photo-actions" role="group" aria-label="加工方法">
+							<span id="mask-effect-scope" class="hint">次に追加</span>
 							<button id="mask-blur" type="button" aria-pressed="true">ぼかし</button>
 							<button id="mask-fill" type="button" aria-pressed="false">塗りつぶし</button>
 						</div>
-						<div class="slider-row"><label for="mask-strength">強さ</label><input id="mask-strength" type="range" min="1" max="100" value="45"><output id="mask-strength-value" for="mask-strength">45</output></div>
-						<button id="mask-edit" type="button" class="wide" aria-controls="mask-tools">ぼかし範囲を編集</button>
+						<div id="mask-colors" hidden>
+							<label class="inline" for="mask-color"><span id="mask-color-label">塗りつぶし色</span><input id="mask-color" type="color" value="#171c25"></label>
+							<div id="mask-used-colors" class="photo-actions" role="group" aria-label="合成で使用中の色" hidden></div>
+							<div class="photo-actions" role="group" aria-label="色を一括適用">
+								<button id="mask-color-photo" type="button" title="この写真の全範囲を現在の色にする">この写真に適用</button>
+								<button id="mask-color-composite" type="button" title="合成に配置した全写真の全範囲を現在の色にする">合成全体に適用</button>
+							</div>
+						</div>
+						<div id="mask-strength-row" class="slider-row"><label for="mask-strength">ぼかしの強さ</label><input id="mask-strength" type="range" min="1" max="100" value="45"><output id="mask-strength-value" for="mask-strength">45</output></div>
+						<button id="mask-edit" type="button" class="wide" aria-controls="mask-tools">範囲を編集</button>
 						<div id="mask-tools" hidden>
 							<div class="photo-actions" role="group" aria-label="範囲の操作">
-								<button id="mask-add" type="button" aria-pressed="true">＋ 追加</button>
-								<button id="mask-delete" type="button" aria-pressed="false">− 削除</button>
+								<button id="mask-add" type="button" aria-pressed="true" aria-label="追加" title="追加"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5v14"/></svg><span>追加</span></button>
+								<button id="mask-transform" type="button" aria-pressed="false" aria-label="移動・変形" title="移動・変形（Ctrlを押している間も切り替え）"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg><span>移動・変形</span></button>
+								<button id="mask-delete" type="button" aria-pressed="false" aria-label="削除" title="削除"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg><span>削除</span></button>
 							</div>
 							<div id="mask-shapes" class="photo-actions" role="group" aria-label="範囲の指定方法">
-								<button id="mask-rect" type="button" aria-pressed="true">矩形</button>
-								<button id="mask-lasso" type="button" aria-pressed="false">投げ縄</button>
-								<button id="mask-brush" type="button" aria-pressed="false">ブラシ</button>
+								<button id="mask-rect" type="button" aria-pressed="true" aria-label="矩形" title="矩形"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg><span>矩形</span></button>
+								<button id="mask-lasso" type="button" aria-pressed="false" aria-label="投げ縄" title="投げ縄"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.704 14.467a10 8 0 1 1 3.115 2.375M7 22a5 5 0 0 1-2-3.994"/><circle cx="5" cy="16" r="2"/></svg><span>投げ縄</span></button>
+								<button id="mask-brush" type="button" aria-pressed="false" aria-label="ブラシ" title="ブラシ"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.622 17.897-10.68-2.913"/><path d="M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z"/><path d="M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15"/></svg><span>ブラシ</span></button>
 							</div>
 							<div id="mask-brush-size" class="slider-row" hidden><label for="mask-brush-width">ブラシの太さ</label><input id="mask-brush-width" type="range" min="4" max="120" value="24"><output id="mask-brush-value" for="mask-brush-width">24 px</output></div>
 							<p id="mask-help" class="hint"></p>

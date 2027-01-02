@@ -1,6 +1,8 @@
 'use strict';
 
 const TilePhotoMask=(()=>{
+	const defaultColor='#171c25';
+	const effectOf=(region,settings)=>region?.effect ?? settings.effect ?? 'blur';
 	const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 	const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 
@@ -94,40 +96,48 @@ const TilePhotoMask=(()=>{
 		const canvas=document.createElement('canvas');
 		canvas.width=width;canvas.height=height;
 		const context=canvas.getContext('2d');
-		if (!context) throw new Error('ぼかし範囲を描画できませんでした。');
+		if (!context) throw new Error('加工範囲を描画できませんでした。');
 		return {canvas,context};
 	}
 	function* paint(context,photo,width,height,cell,viewport) {
 		const settings=photo.redaction;
 		if (!settings?.enabled || !settings.regions.length) return;
 		const transform=projection(photo,width,height,cell);
-		const entries=settings.regions.map(region=>project(region,transform));
-		const union=entries.reduce((box,entry)=>({
-			left:Math.min(box.left,entry.left),top:Math.min(box.top,entry.top),
-			right:Math.max(box.right,entry.right),bottom:Math.max(box.bottom,entry.bottom)
-		}));
 		const edge=viewport?{
 			left:Math.max(viewport.x,Math.ceil(cell.x)),top:Math.max(viewport.y,Math.ceil(cell.y)),
 			right:Math.min(viewport.x+viewport.w,Math.floor(cell.x+cell.w)),
 			bottom:Math.min(viewport.y+viewport.h,Math.floor(cell.y+cell.h))
 		}:{left:cell.x,top:cell.y,right:cell.x+cell.w,bottom:cell.y+cell.h};
+		const blurs=[], fills=[];
+		for (const region of settings.regions) {
+			const entry=project(region,transform);
+			if (entry.right<=edge.left || entry.left>=edge.right || entry.bottom<=edge.top || entry.top>=edge.bottom) continue;
+			if (effectOf(region,settings)==='fill') fills.push({entry,color:region.color ?? defaultColor});
+			else blurs.push(entry);
+		}
+		if (blurs.length) yield* paintBlur(context,blurs,cell,edge,settings.strength,viewport);
+		if (fills.length) {
+			context.save();
+			try {
+				context.beginPath();context.rect(cell.x,cell.y,cell.w,cell.h);context.clip();
+				for (const {entry,color} of fills) paintShape(context,entry,color);
+			} finally {context.restore();}
+		}
+	}
+	function* paintBlur(context,entries,cell,edge,strength,viewport) {
+		const union=entries.reduce((box,entry)=>({
+			left:Math.min(box.left,entry.left),top:Math.min(box.top,entry.top),
+			right:Math.max(box.right,entry.right),bottom:Math.max(box.bottom,entry.bottom)
+		}));
 		const left=Math.max(edge.left,Math.floor(union.left));
 		const right=Math.min(edge.right,Math.ceil(union.right));
 		const top=Math.max(edge.top,Math.floor(union.top));
 		const bottom=Math.min(edge.bottom,Math.ceil(union.bottom));
 		if (left>=right || top>=bottom) return;
-		if (settings.effect==='fill') {
-			context.save();
-			try {
-				context.beginPath();context.rect(cell.x,cell.y,cell.w,cell.h);context.clip();
-				entries.forEach(entry=>paintShape(context,entry,'#171c25'));
-			} finally {context.restore();}
-			return;
-		}
 
 		// Reuse short strips and retain the original overlap before modifying
 		// the destination. Blur samples never cross into a neighboring photo.
-		const radius=Math.min(viewport?128:Infinity,Math.max(.5,Math.min(cell.w,cell.h)*(.001+settings.strength*.0002)));
+		const radius=Math.min(viewport?128:Infinity,Math.max(.5,Math.min(cell.w,cell.h)*(.001+strength*.0002)));
 		const pad=Math.ceil(radius*3);
 		const readLeft=Math.max(edge.left,left-pad), readRight=Math.min(edge.right,right+pad);
 		const readWidth=readRight-readLeft, writeWidth=right-left;
@@ -165,7 +175,7 @@ const TilePhotoMask=(()=>{
 				mask.context.clearRect(0,0,writeWidth,rows);
 				mask.context.save();
 				mask.context.translate(-left,-y);
-				shapes.forEach(entry=>paintShape(mask.context,entry,'#171c25'));
+				shapes.forEach(entry=>paintShape(mask.context,entry,defaultColor));
 				mask.context.restore();
 				context.save();
 				try {
@@ -187,5 +197,5 @@ const TilePhotoMask=(()=>{
 			for (const scratch of [source,carry,mask]) scratch.canvas.width=0;
 		}
 	}
-	return {clamp,distance,bounds,projection,project,contains,paintShape,paint};
+	return {defaultColor,effectOf,clamp,distance,bounds,projection,project,contains,paintShape,paint};
 })();

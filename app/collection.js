@@ -92,7 +92,7 @@
 		if (p.ratio !== 'original') fields.push('切り取り');
 		if (p.zoom !== 1) fields.push('拡大');
 		if (p.px !== .5 || p.py !== .5) fields.push('表示位置');
-		if (p.redaction?.regions.length) fields.push('ぼかし範囲');
+		if (p.redaction?.regions.length) fields.push('加工範囲');
 		return fields;
 	}
 	function dropTarget(cells, point) {

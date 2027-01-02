@@ -36,6 +36,7 @@ const renderer=TilePhotoRender.create({cache,operations,tick,previewWillReadFreq
 const {makeThumbnails,wideColorContext,writeMappedPixels,paintPhoto,paintDate,pixelCell,outputDateFontSize}=renderer;
 const maskEditor=TileMaskEditor.create({
 	$,canvas,
+	getCompositePhotos:()=>photos,
 	getTarget:()=>{
 		const photo=chosen();
 		if (photoInspector.photo) {
@@ -54,7 +55,11 @@ const maskEditor=TileMaskEditor.create({
 		checkGesture=null;
 		preloader.cancelScheduledPreload();
 	},
-	onChange:photo=>{updateBadge(photo);render(false,photo);},
+	onChange:(...changed)=>{
+		changed.forEach(updateBadge);
+		if (changed.length>1) paintedBackground=null;
+		render(false,changed[0]);
+	},
 	onCommit:label=>recordEdit(label),
 	onUpdate:updateOverlays,
 	onClose:()=>preloader.restartPreloading(),
